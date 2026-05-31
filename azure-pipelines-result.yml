@@ -1,0 +1,59 @@
+trigger:
+  paths:
+    include:
+      - result/*
+      - k8s-specifications/result-deployment.yaml
+      - scripts/updateK8sManifests.sh
+
+pool:
+  name: azureagent
+
+variables:
+  dockerRegistryServiceConnection: 'acr-connection'
+  imageRepository: 'resultapp'
+  containerRegistry: 'iquyanazurecincd.azurecr.io'
+  dockerfilePath: '$(Build.SourcesDirectory)/result/Dockerfile'
+  buildContext: '$(Build.SourcesDirectory)/result'
+  tag: '$(Build.BuildId)'
+
+stages:
+- stage: BuildAndPush
+  displayName: Build and push result image
+  jobs:
+  - job: BuildAndPush
+    displayName: Build and push result image
+    steps:
+    - checkout: self
+
+    - task: Docker@2
+      displayName: Build and push result image
+      inputs:
+        command: buildAndPush
+        containerRegistry: '$(dockerRegistryServiceConnection)'
+        repository: '$(imageRepository)'
+        Dockerfile: '$(dockerfilePath)'
+        buildContext: '$(buildContext)'
+        tags: |
+          $(tag)
+          latest
+
+- stage: Update
+  displayName: Update Kubernetes manifest
+  dependsOn: BuildAndPush
+  jobs:
+  - job: Update
+    displayName: Update result deployment image
+    steps:
+    - checkout: self
+      persistCredentials: true
+
+    - script: |
+        sed -i 's/\r$//' $(Build.SourcesDirectory)/scripts/updateK8sManifests.sh
+        chmod +x $(Build.SourcesDirectory)/scripts/updateK8sManifests.sh
+      displayName: Prepare manifest update script
+
+    - task: ShellScript@2
+      displayName: Update and commit result manifest
+      inputs:
+        scriptPath: '$(Build.SourcesDirectory)/scripts/updateK8sManifests.sh'
+        args: 'result $(imageRepository) $(tag) $(Build.SourcesDirectory) __NO_PAT__ $(containerRegistry)'
